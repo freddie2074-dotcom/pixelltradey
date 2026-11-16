@@ -5,8 +5,8 @@ import { supabase } from "../supabaseClient";
    EDIT THIS: your real receiving addresses.
    USDT is accepted on Tron (TRC20). BTC on the Bitcoin network.
 ------------------------------------------------------------------- */
-const DEPOSIT_ADDRESS_USDT = "ТPJjgnPuhg3GzQdGhJUwFYsAKg6W8pkTdk";
-const DEPOSIT_ADDRESS_BTC = "121HaiJWC24Na5kSgcUrYFhGTKqAvSvx2U";
+const DEPOSIT_ADDRESS_USDT = "TPisPzosBYukTEwYAnbDWhhK1LWB7asnck";
+const DEPOSIT_ADDRESS_BTC = "bc1q2y4zx6m59jgwmp3mpafkcu7tpu3l6ps7twhlm4";
 
 const MIN = 50;
 const CHIPS = [50, 100, 250, 500];
