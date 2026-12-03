@@ -117,7 +117,7 @@ const btnVariants = {
   primary: { background: C.accent, color: "#fff", border: `1px solid ${C.accent}` },
   outline: { background: "transparent", color: C.text, border: `1px solid ${C.border}` },
   danger: { background: C.panelAlt, color: "#d4d8d6", border: `1px solid ${C.border}` },
-  stop: { background: "rgba(255, 107, 107, 0.15)", color: C.loss, border: `1px solid rgba(255, 107, 107, 0.5)` }, // New Red Stop Button
+  stop: { background: "rgba(255, 107, 107, 0.15)", color: C.loss, border: `1px solid rgba(255, 107, 107, 0.5)` },
 };
 const btn = (variant, extra = {}) => ({ ...btnBase, ...btnVariants[variant], ...extra });
 
@@ -171,12 +171,9 @@ const AssetPicker = ({ value, onChange }) => {
 /* ------------------------------------------------------------------ */
 export default function Bots() {
   const { balance = 0 } = useBots()
-  
-  // Rely completely on the DB balance from useBots, with optimistic local fallback
   const [localBalance, setLocalBalance] = useState(Number(balance) || 0)
   const [userId, setUserId] = useState(null)
 
-  // Sync local state instantly if the DB context changes
   useEffect(() => {
     setLocalBalance(Number(balance) || 0)
   }, [balance])
@@ -206,7 +203,7 @@ export default function Bots() {
 
   const say = (type, text) => {
     setToastMsg({ type, text })
-    setTimeout(() => setToastMsg(null), 3500)
+    setTimeout(() => setToastMsg(null), 4000)
   }
 
   // Direct DB update function
@@ -217,7 +214,9 @@ export default function Bots() {
       if (data) {
         const newBal = Number(data.balance || 0) + delta;
         await supabase.from('profiles').update({ balance: newBal }).eq('id', userId);
-        window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta } }));
+        
+        // Dispatch exact new balance so the header updates instantly and correctly
+        window.dispatchEvent(new CustomEvent('balance-update', { detail: { balance: newBal } }));
       }
     } catch (err) {
       console.error("Balance update failed:", err);
@@ -263,7 +262,10 @@ export default function Bots() {
       const { data: { user } } = await supabase.auth.getUser()
       if (user) {
         const { data } = await supabase.from('profiles').select('balance').eq('id', user.id).single()
-        if (data) setLocalBalance(Number(data.balance) || 0)
+        if (data) {
+          setLocalBalance(Number(data.balance) || 0)
+          window.dispatchEvent(new CustomEvent('balance-update', { detail: { balance: Number(data.balance) } }))
+        }
       }
     } catch (err) {}
 
@@ -365,7 +367,6 @@ export default function Bots() {
     if (alloc < 20) return say('err', 'Minimum trade amount is $20.')
     if (alloc > localBalance) return say('err', 'Trade amount is higher than your available balance.')
 
-    // Update DB and Optimistic UI at the same time
     setLocalBalance(prev => prev - alloc)
     updateDbBalance(-alloc)
 
@@ -386,32 +387,30 @@ export default function Bots() {
     say('ok', `${bot.name} started.`)
   }
 
-  const stopSim = async (bot) => {
-    let sToStop = null
+  // FIXED: Safely extracting state before updating to guarantee the notification and refund run
+  const stopSim = (bot) => {
+    const sToStop = simState[bot.id];
+    if (!sToStop || !sToStop.active) return;
 
-    // Lock the state instantly so multiple clicks do nothing
-    setSimState(prev => {
-      const s = prev[bot.id]
-      if (!s || !s.active) return prev
-      sToStop = s
-      return { ...prev, [bot.id]: { ...s, active: false, openTrade: null } }
-    })
-    
-    if (!sToStop) return
+    // Lock UI instantly
+    setSimState(prev => ({
+      ...prev,
+      [bot.id]: { ...prev[bot.id], active: false, openTrade: null }
+    }));
 
-    // Refund the allocation
+    // Refund allocation
     if (sToStop.allocation > 0) {
-      setLocalBalance(prev => prev + sToStop.allocation)
-      updateDbBalance(sToStop.allocation)
+      setLocalBalance(prev => prev + sToStop.allocation);
+      updateDbBalance(sToStop.allocation);
     }
 
-    // Show summary toast
+    // Show notification
     if (sToStop.pnl > 0) {
-      say('ok', `You won! +$${sToStop.pnl.toFixed(2)}`)
+      say('ok', `You won! +$${sToStop.pnl.toFixed(2)}`);
     } else if (sToStop.pnl < 0) {
-      say('err', `Bot stopped. Loss: -$${Math.abs(sToStop.pnl).toFixed(2)}`)
+      say('err', `Bot stopped. Loss: -$${Math.abs(sToStop.pnl).toFixed(2)}`);
     } else {
-      say('ok', 'Bot stopped. You broke even.')
+      say('ok', 'Bot stopped. You broke even.');
     }
   }
 
