@@ -3,7 +3,7 @@ import { useBots } from '../context/BotsContext'
 import { supabase } from '../supabaseClient'
 
 /* ------------------------------------------------------------------ */
-/* Palette & Fonts (From your provided design system)                 */
+/* Palette & Fonts                                                    */
 /* ------------------------------------------------------------------ */
 const C = {
   bg: "#0a0e1a",
@@ -100,7 +100,9 @@ function UploadIcon({ size = 20 }) { return <svg width={size} height={size} view
 /* ------------------------------------------------------------------ */
 const cardBase = { background: C.panel, border: `1px solid ${C.border}`, borderRadius: 16, overflow: "hidden", marginBottom: 20 };
 const cheadStyle = { display: "flex", alignItems: "center", justifyContent: "center", gap: 12, padding: 20, borderBottom: `1px solid ${C.border}`, fontSize: 18, fontWeight: 700, letterSpacing: "-0.01em", textTransform: "uppercase", color: C.text };
-const itemStyle = { display: "grid", gridTemplateColumns: "52px minmax(0, 1fr) auto", columnGap: 14, rowGap: 14, alignItems: "start", padding: 16, border: `1px solid ${C.border}`, borderRadius: 12, background: C.panelAlt };
+
+// Fixed layout for mobile so text doesn't get squished
+const itemStyle = { display: "grid", gridTemplateColumns: "52px minmax(0, 1fr)", columnGap: 14, rowGap: 14, alignItems: "start", padding: 16, border: `1px solid ${C.border}`, borderRadius: 12, background: C.panelAlt };
 const icoStyle = { display: "grid", placeItems: "center", width: 48, height: 48, borderRadius: 10, border: `1px solid ${C.iconBorder}`, background: C.iconBg, color: C.text };
 
 const badgeBase = { padding: "4px 11px", borderRadius: 6, border: "1px solid", fontSize: 12, fontWeight: 500, whiteSpace: "nowrap" };
@@ -209,12 +211,14 @@ export default function Bots() {
   const updateDbBalance = async (delta) => {
     if (!userId) return;
     try {
-      const { data } = await supabase.from('profiles').select('balance').eq('id', userId).single();
-      if (data) {
-        const newBal = Number(data.balance || 0) + delta;
-        await supabase.from('profiles').update({ balance: newBal }).eq('id', userId);
-        window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta } }));
-      }
+      const { data, error } = await supabase.from('profiles').select('balance').eq('id', userId).single();
+      if (error) throw error;
+      
+      const newBal = Number(data?.balance || 0) + delta;
+      await supabase.from('profiles').update({ balance: newBal }).eq('id', userId);
+      
+      // Dispatch event for Header and Dashboard to update instantly
+      window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta } }));
     } catch (err) {
       console.error("Balance update failed:", err);
     }
@@ -527,7 +531,9 @@ export default function Bots() {
                         <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: C.text }}>{name} {ver && <span style={{ color: C.textMuted, fontSize: 12 }}>{ver}</span>}</h3>
                         <p style={{ margin: "4px 0 0", color: C.textMuted, fontSize: 14, lineHeight: 1.5 }}>{b.description}</p>
                       </div>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      
+                      {/* Moved badges down to full width to prevent text squishing */}
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", gridColumn: "1 / -1", marginTop: -4 }}>
                         <span style={badge("blue")}>balanced</span>
                         <span style={badge(on ? "green" : "amber")}>{on ? 'running' : 'stopped'}</span>
                       </div>
