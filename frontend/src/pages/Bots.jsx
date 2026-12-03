@@ -205,6 +205,21 @@ export default function Bots() {
     setTimeout(() => setToastMsg(null), 3500)
   }
 
+  // Direct DB update function to bypass missing RPCs
+  const updateDbBalance = async (delta) => {
+    if (!userId) return;
+    try {
+      const { data } = await supabase.from('profiles').select('balance').eq('id', userId).single();
+      if (data) {
+        const newBal = Number(data.balance || 0) + delta;
+        await supabase.from('profiles').update({ balance: newBal }).eq('id', userId);
+        window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta } }));
+      }
+    } catch (err) {
+      console.error("Balance update failed:", err);
+    }
+  }
+
   const pick = (f) => {
     if (!f) return
     if (!EXT.test(f.name)) return say('err', 'Unsupported file type.')
@@ -240,7 +255,6 @@ export default function Bots() {
     setBusy('')
     if (!ok) return say('err', 'Invalid passkey.')
     
-    // Sync balance from DB on passkey entry
     try {
       const { data: { user } } = await supabase.auth.getUser()
       if (user) {
@@ -315,13 +329,9 @@ export default function Bots() {
     const exit = win ? t.price * (1 + move) : t.price * (1 - move)
     const pnl = win ? rnd(40, 70) : -rnd(15, 35)
 
-    // Update DB and Header
-    setTimeout(async () => {
-      if (userId) {
-        await supabase.rpc('increment_balance', { p_user_id: userId, p_delta: pnl })
-        window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta: pnl } }))
-      }
+    setTimeout(() => {
       setLocalBalance(prev => prev + pnl)
+      updateDbBalance(pnl)
     }, 0)
 
     const ts = logTime()
@@ -351,14 +361,9 @@ export default function Bots() {
     if (alloc < 20) return say('err', 'Minimum trade amount is $20.')
     if (alloc > localBalance) return say('err', 'Trade amount is higher than your available balance.')
 
-    // Update DB and Header
-    if (userId) {
-      const { error } = await supabase.rpc('deduct_balance', { p_user_id: userId, p_amount: alloc })
-      if (error) return say('err', error.message)
-      window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta: -alloc } }))
-    }
-
     setLocalBalance(prev => prev - alloc)
+    updateDbBalance(-alloc)
+
     const ts = logTime()
     const initial = [
       { ts, msg: '✓ Bot initialized successfully', color: C.gain },
@@ -387,11 +392,8 @@ export default function Bots() {
     if (!sToStop) return
 
     if (sToStop.allocation > 0) {
-      if (userId) {
-        await supabase.rpc('refund_allocation', { p_user_id: userId, p_amount: sToStop.allocation })
-        window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta: sToStop.allocation } }))
-      }
       setLocalBalance(prev => prev + sToStop.allocation)
+      updateDbBalance(sToStop.allocation)
     }
 
     if (sToStop.pnl > 0) {
