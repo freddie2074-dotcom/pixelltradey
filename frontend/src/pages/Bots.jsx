@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useBots } from '../context/BotsContext'
+import { supabase } from '../supabaseClient'
 
 /* ------------------------------------------------------------------ */
 /* Palette & Fonts (From your provided design system)                 */
@@ -170,10 +171,17 @@ const AssetPicker = ({ value, onChange }) => {
 export default function Bots() {
   const { balance = 0 } = useBots()
   const [localBalance, setLocalBalance] = useState(Number(balance) || 0)
+  const [userId, setUserId] = useState(null)
 
   useEffect(() => {
     setLocalBalance(Number(balance) || 0)
   }, [balance])
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (user) setUserId(user.id)
+    })
+  }, [])
 
   const [busy, setBusy] = useState('')
   const [file, setFile] = useState(null)
@@ -184,7 +192,7 @@ export default function Bots() {
   const [passkeyOk, setPasskeyOk] = useState(false)
   const [uploadedBots, setUploadedBots] = useState([])
 
-  const [amount, setAmount] = useState('200')
+  const [amount, setAmount] = useState('30')
   const [interval, setIntervalV] = useState('1 minute')
   const [asset, setAsset] = useState('XAU/USD')
 
@@ -231,6 +239,16 @@ export default function Bots() {
     const ok = await verifyPasskey(passkey)
     setBusy('')
     if (!ok) return say('err', 'Invalid passkey.')
+    
+    // Sync balance from DB on passkey entry
+    try {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (user) {
+        const { data } = await supabase.from('profiles').select('balance').eq('id', user.id).single()
+        if (data) setLocalBalance(Number(data.balance) || 0)
+      }
+    } catch (err) {}
+
     setPasskeyOk(true)
     setPasskey('')
     say('ok', 'Passkey accepted. Bots are now visible.')
@@ -297,7 +315,12 @@ export default function Bots() {
     const exit = win ? t.price * (1 + move) : t.price * (1 - move)
     const pnl = win ? rnd(40, 70) : -rnd(15, 35)
 
-    setTimeout(() => {
+    // Update DB and Header
+    setTimeout(async () => {
+      if (userId) {
+        await supabase.rpc('increment_balance', { p_user_id: userId, p_delta: pnl })
+        window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta: pnl } }))
+      }
       setLocalBalance(prev => prev + pnl)
     }, 0)
 
@@ -322,11 +345,18 @@ export default function Bots() {
     }
   }
 
-  const startSim = (bot) => {
+  const startSim = async (bot) => {
     const alloc = Number(amount)
-    if (localBalance <= 0) return say('err', 'Deposit funds to unlock your bots.')
-    if (!(alloc > 0)) return say('err', 'Enter a valid trade amount.')
+    if (localBalance < 20) return say('err', 'Minimum balance of $20 required.')
+    if (alloc < 20) return say('err', 'Minimum trade amount is $20.')
     if (alloc > localBalance) return say('err', 'Trade amount is higher than your available balance.')
+
+    // Update DB and Header
+    if (userId) {
+      const { error } = await supabase.rpc('deduct_balance', { p_user_id: userId, p_amount: alloc })
+      if (error) return say('err', error.message)
+      window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta: -alloc } }))
+    }
 
     setLocalBalance(prev => prev - alloc)
     const ts = logTime()
@@ -346,7 +376,7 @@ export default function Bots() {
     say('ok', `${bot.name} started.`)
   }
 
-  const stopSim = (bot) => {
+  const stopSim = async (bot) => {
     let sToStop = null
     setSimState(prev => {
       const s = prev[bot.id]
@@ -357,6 +387,10 @@ export default function Bots() {
     if (!sToStop) return
 
     if (sToStop.allocation > 0) {
+      if (userId) {
+        await supabase.rpc('refund_allocation', { p_user_id: userId, p_amount: sToStop.allocation })
+        window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta: sToStop.allocation } }))
+      }
       setLocalBalance(prev => prev + sToStop.allocation)
     }
 
@@ -450,7 +484,7 @@ export default function Bots() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 22 }}>
               <div>
                 <label style={{ display: 'block', color: C.textMuted, fontSize: 14, marginBottom: 10 }}>Trade Amount ($)</label>
-                <input type="number" min="0" value={amount} onChange={(e) => setAmount(e.target.value)} style={{ width: "100%", height: 46, padding: "0 14px", borderRadius: 9, border: `1px solid ${C.border}`, background: C.field, outline: 0, fontSize: 15, color: C.text, boxSizing: "border-box" }} />
+                <input type="number" min="20" value={amount} onChange={(e) => setAmount(e.target.value)} style={{ width: "100%", height: 46, padding: "0 14px", borderRadius: 9, border: `1px solid ${C.border}`, background: C.field, outline: 0, fontSize: 15, color: C.text, boxSizing: "border-box" }} />
               </div>
               <div>
                 <label style={{ display: 'block', color: C.textMuted, fontSize: 14, marginBottom: 10 }}>Trade Interval</label>
