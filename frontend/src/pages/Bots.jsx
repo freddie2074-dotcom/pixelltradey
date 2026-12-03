@@ -100,8 +100,6 @@ function UploadIcon({ size = 20 }) { return <svg width={size} height={size} view
 /* ------------------------------------------------------------------ */
 const cardBase = { background: C.panel, border: `1px solid ${C.border}`, borderRadius: 16, overflow: "hidden", marginBottom: 20 };
 const cheadStyle = { display: "flex", alignItems: "center", justifyContent: "center", gap: 12, padding: 20, borderBottom: `1px solid ${C.border}`, fontSize: 18, fontWeight: 700, letterSpacing: "-0.01em", textTransform: "uppercase", color: C.text };
-
-// Fixed layout for mobile so text doesn't get squished
 const itemStyle = { display: "grid", gridTemplateColumns: "52px minmax(0, 1fr)", columnGap: 14, rowGap: 14, alignItems: "start", padding: 16, border: `1px solid ${C.border}`, borderRadius: 12, background: C.panelAlt };
 const icoStyle = { display: "grid", placeItems: "center", width: 48, height: 48, borderRadius: 10, border: `1px solid ${C.iconBorder}`, background: C.iconBg, color: C.text };
 
@@ -119,6 +117,7 @@ const btnVariants = {
   primary: { background: C.accent, color: "#fff", border: `1px solid ${C.accent}` },
   outline: { background: "transparent", color: C.text, border: `1px solid ${C.border}` },
   danger: { background: C.panelAlt, color: "#d4d8d6", border: `1px solid ${C.border}` },
+  stop: { background: "rgba(255, 107, 107, 0.15)", color: C.loss, border: `1px solid rgba(255, 107, 107, 0.5)` }, // New Red Stop Button
 };
 const btn = (variant, extra = {}) => ({ ...btnBase, ...btnVariants[variant], ...extra });
 
@@ -172,9 +171,12 @@ const AssetPicker = ({ value, onChange }) => {
 /* ------------------------------------------------------------------ */
 export default function Bots() {
   const { balance = 0 } = useBots()
+  
+  // Rely completely on the DB balance from useBots, with optimistic local fallback
   const [localBalance, setLocalBalance] = useState(Number(balance) || 0)
   const [userId, setUserId] = useState(null)
 
+  // Sync local state instantly if the DB context changes
   useEffect(() => {
     setLocalBalance(Number(balance) || 0)
   }, [balance])
@@ -207,18 +209,16 @@ export default function Bots() {
     setTimeout(() => setToastMsg(null), 3500)
   }
 
-  // Direct DB update function to bypass missing RPCs
+  // Direct DB update function
   const updateDbBalance = async (delta) => {
     if (!userId) return;
     try {
-      const { data, error } = await supabase.from('profiles').select('balance').eq('id', userId).single();
-      if (error) throw error;
-      
-      const newBal = Number(data?.balance || 0) + delta;
-      await supabase.from('profiles').update({ balance: newBal }).eq('id', userId);
-      
-      // Dispatch event for Header and Dashboard to update instantly
-      window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta } }));
+      const { data } = await supabase.from('profiles').select('balance').eq('id', userId).single();
+      if (data) {
+        const newBal = Number(data.balance || 0) + delta;
+        await supabase.from('profiles').update({ balance: newBal }).eq('id', userId);
+        window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta } }));
+      }
     } catch (err) {
       console.error("Balance update failed:", err);
     }
@@ -365,6 +365,7 @@ export default function Bots() {
     if (alloc < 20) return say('err', 'Minimum trade amount is $20.')
     if (alloc > localBalance) return say('err', 'Trade amount is higher than your available balance.')
 
+    // Update DB and Optimistic UI at the same time
     setLocalBalance(prev => prev - alloc)
     updateDbBalance(-alloc)
 
@@ -387,19 +388,24 @@ export default function Bots() {
 
   const stopSim = async (bot) => {
     let sToStop = null
+
+    // Lock the state instantly so multiple clicks do nothing
     setSimState(prev => {
       const s = prev[bot.id]
       if (!s || !s.active) return prev
       sToStop = s
       return { ...prev, [bot.id]: { ...s, active: false, openTrade: null } }
     })
+    
     if (!sToStop) return
 
+    // Refund the allocation
     if (sToStop.allocation > 0) {
       setLocalBalance(prev => prev + sToStop.allocation)
       updateDbBalance(sToStop.allocation)
     }
 
+    // Show summary toast
     if (sToStop.pnl > 0) {
       say('ok', `You won! +$${sToStop.pnl.toFixed(2)}`)
     } else if (sToStop.pnl < 0) {
@@ -532,7 +538,6 @@ export default function Bots() {
                         <p style={{ margin: "4px 0 0", color: C.textMuted, fontSize: 14, lineHeight: 1.5 }}>{b.description}</p>
                       </div>
                       
-                      {/* Moved badges down to full width to prevent text squishing */}
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", gridColumn: "1 / -1", marginTop: -4 }}>
                         <span style={badge("blue")}>balanced</span>
                         <span style={badge(on ? "green" : "amber")}>{on ? 'running' : 'stopped'}</span>
@@ -550,7 +555,7 @@ export default function Bots() {
                       )}
 
                       <div style={{ gridColumn: "1 / -1", display: "flex", gap: 10, flexDirection: "row" }}>
-                        <button style={btn(on ? "outline" : "primary")} onClick={() => on ? stopSim(b) : startSim(b)}>
+                        <button style={btn(on ? "stop" : "primary")} onClick={() => on ? stopSim(b) : startSim(b)}>
                           {on ? <SquareIcon /> : <PlayIcon />} {on ? 'Stop' : 'Start'}
                         </button>
                         <button style={btn("danger")} onClick={() => {
