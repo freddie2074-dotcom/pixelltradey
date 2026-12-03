@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useAuth } from '../context/AuthContext'
-import { supabase } from '../lib/supabase'
-import { toast } from '../lib/toast'
+import { useState, useEffect, useRef } from 'react'
+import { useBots } from '../context/BotsContext'
 
 /* ------------------------------------------------------------------ */
 /* Palette & Fonts (From your provided design system)                 */
@@ -40,7 +38,6 @@ const PAIRS = [
   'EUR/JPY', 'GBP/JPY',
 ]
 
-// UPDATED PASSKEY HERE
 const SECRET_PASSKEY = 'AU1CTX7YR'
 const verifyPasskey = async (key) => key.trim().toUpperCase() === SECRET_PASSKEY
 
@@ -171,8 +168,12 @@ const AssetPicker = ({ value, onChange }) => {
 /* Main Page Component                                                */
 /* ------------------------------------------------------------------ */
 export default function Bots() {
-  const { user, profile } = useAuth()
-  const balance = Number(profile?.balance || 0)
+  const { balance = 0 } = useBots()
+  const [localBalance, setLocalBalance] = useState(Number(balance) || 0)
+
+  useEffect(() => {
+    setLocalBalance(Number(balance) || 0)
+  }, [balance])
 
   const [busy, setBusy] = useState('')
   const [file, setFile] = useState(null)
@@ -181,7 +182,7 @@ export default function Bots() {
 
   const [passkey, setPasskey] = useState('')
   const [passkeyOk, setPasskeyOk] = useState(false)
-  const [unlocked, setUnlocked] = useState([])
+  const [uploadedBots, setUploadedBots] = useState([])
 
   const [amount, setAmount] = useState('200')
   const [interval, setIntervalV] = useState('1 minute')
@@ -189,21 +190,12 @@ export default function Bots() {
 
   const [simState, setSimState] = useState({})
   const tickerRef = useRef(null)
+  const [toastMsg, setToastMsg] = useState(null)
 
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem('bots_sim_state')
-      if (saved) setSimState(JSON.parse(saved))
-    } catch (e) {}
-  }, [])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('bots_sim_state', JSON.stringify(simState))
-    } catch (e) {}
-  }, [simState])
-
-  const say = (t, m) => toast({ type: t === 'ok' ? 'ok' : 'err', title: t === 'ok' ? 'Done' : 'Something went wrong', text: m })
+  const say = (type, text) => {
+    setToastMsg({ type, text })
+    setTimeout(() => setToastMsg(null), 3500)
+  }
 
   const pick = (f) => {
     if (!f) return
@@ -216,15 +208,20 @@ export default function Bots() {
   const upload = async () => {
     if (!file) return inputRef.current?.click()
     setBusy('upload')
-    const { error } = await supabase.from('bots').insert({
-      name: file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim(),
-      description: `Uploaded from ${file.name}`,
-      schedule: interval, risk: 'Medium', user_id: user.id,
-    })
-    setBusy('')
-    if (error) return say('err', error.message)
-    setFile(null); if (inputRef.current) inputRef.current.value = ''
-    say('ok', 'Bot added to My Bots.')
+    
+    setTimeout(() => {
+      setUploadedBots(prev => [...prev, {
+        id: `uploaded-${Date.now()}`,
+        name: file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim(),
+        description: `Uploaded from ${file.name}`,
+        risk: 'Medium',
+        pair: 'XAU/USD'
+      }])
+      setBusy('')
+      setFile(null)
+      if (inputRef.current) inputRef.current.value = ''
+      say('ok', 'Bot added to My Bots.')
+    }, 800)
   }
 
   const activate = async (e) => {
@@ -234,14 +231,12 @@ export default function Bots() {
     const ok = await verifyPasskey(passkey)
     setBusy('')
     if (!ok) return say('err', 'Invalid passkey.')
-    setUnlocked([PRO_BOT])
     setPasskeyOk(true)
     setPasskey('')
-    toast({ type: 'ok', title: 'Passkey accepted', text: 'Your trading bots are now visible below.' })
+    say('ok', 'Passkey accepted. Bots are now visible.')
   }
 
   useEffect(() => {
-    if (!user) return
     tickerRef.current = setInterval(() => {
       setSimState(prev => {
         let changed = false
@@ -266,7 +261,7 @@ export default function Bots() {
       })
     }, 100)
     return () => { clearInterval(tickerRef.current); tickerRef.current = null }
-  }, [user])
+  }, [])
 
   const addScanLog = (s, now) => {
     const msg = SCAN_MSGS[Math.floor(Math.random() * SCAN_MSGS.length)]
@@ -302,9 +297,8 @@ export default function Bots() {
     const exit = win ? t.price * (1 + move) : t.price * (1 - move)
     const pnl = win ? rnd(40, 70) : -rnd(15, 35)
 
-    setTimeout(async () => {
-      await supabase.rpc('increment_balance', { p_user_id: user.id, p_delta: pnl })
-      window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta: pnl } }))
+    setTimeout(() => {
+      setLocalBalance(prev => prev + pnl)
     }, 0)
 
     const ts = logTime()
@@ -328,16 +322,13 @@ export default function Bots() {
     }
   }
 
-  const startSim = async (bot) => {
+  const startSim = (bot) => {
     const alloc = Number(amount)
-    if (balance <= 0) return say('err', 'Deposit funds to unlock your bots.')
+    if (localBalance <= 0) return say('err', 'Deposit funds to unlock your bots.')
     if (!(alloc > 0)) return say('err', 'Enter a valid trade amount.')
-    if (alloc > balance) return say('err', 'Trade amount is higher than your available balance.')
+    if (alloc > localBalance) return say('err', 'Trade amount is higher than your available balance.')
 
-    const { error } = await supabase.rpc('deduct_balance', { p_user_id: user.id, p_amount: alloc })
-    if (error) return say('err', error.message)
-    window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta: -alloc } }))
-
+    setLocalBalance(prev => prev - alloc)
     const ts = logTime()
     const initial = [
       { ts, msg: '✓ Bot initialized successfully', color: C.gain },
@@ -352,10 +343,10 @@ export default function Bots() {
         openTrade: null, lastTrade: null, nextTradeAt: Date.now() + 60_000, nextScanAt: Date.now() + 12_000, log: initial,
       },
     }))
-    toast({ type: 'ok', title: 'Bot started', text: `${bot.name} is trading ${bot.pair} with $${alloc.toFixed(2)}.` })
+    say('ok', `${bot.name} started.`)
   }
 
-  const stopSim = async (bot) => {
+  const stopSim = (bot) => {
     let sToStop = null
     setSimState(prev => {
       const s = prev[bot.id]
@@ -366,17 +357,15 @@ export default function Bots() {
     if (!sToStop) return
 
     if (sToStop.allocation > 0) {
-      await supabase.rpc('refund_allocation', { p_user_id: user.id, p_amount: sToStop.allocation })
-      window.dispatchEvent(new CustomEvent('balance-update', { detail: { delta: sToStop.allocation } }))
+      setLocalBalance(prev => prev + sToStop.allocation)
     }
 
     if (sToStop.pnl > 0) {
-      toast({ type: 'win', title: 'You won!', text: `${bot.name} stopped with a profit of +$${sToStop.pnl.toFixed(2)}.`, duration: 8000 })
-      supabase.rpc('notify_bot_win', { p_amount: Number(sToStop.pnl.toFixed(2)), p_bot: bot.name }).then(() => {})
+      say('ok', `You won! +$${sToStop.pnl.toFixed(2)}`)
     } else if (sToStop.pnl < 0) {
-      toast({ type: 'loss', title: 'Bot stopped', text: `${bot.name} stopped with a loss of -$${Math.abs(sToStop.pnl).toFixed(2)}.` })
+      say('err', `Bot stopped. Loss: -$${Math.abs(sToStop.pnl).toFixed(2)}`)
     } else {
-      toast({ type: 'ok', title: 'Bot stopped', text: 'You broke even.' })
+      say('ok', 'Bot stopped. You broke even.')
     }
   }
 
@@ -388,8 +377,18 @@ export default function Bots() {
     return { sec: (ms / 1000).toFixed(1), pct }
   }
 
+  const allBots = passkeyOk ? [PRO_BOT, ...uploadedBots] : []
+
   return (
     <div style={{ background: C.bg, minHeight: "100vh", margin: "0 -24px", padding: "0 24px 32px", boxSizing: "border-box" }}>
+      
+      {/* Local Toast Notification */}
+      {toastMsg && (
+        <div style={{ position: 'fixed', top: 24, right: 24, background: toastMsg.type === 'ok' ? C.gain : C.loss, color: '#fff', padding: '12px 24px', borderRadius: 8, zIndex: 100, fontWeight: 600, boxShadow: '0 4px 12px rgba(0,0,0,0.5)' }}>
+          {toastMsg.text}
+        </div>
+      )}
+
       <div style={{ maxWidth: 1100, margin: "0 auto", paddingTop: 32, display: "flex", flexDirection: "column", gap: 20 }}>
         
         {/* Upload Card */}
@@ -471,9 +470,14 @@ export default function Bots() {
         {passkeyOk && (
           <div style={cardBase}>
             <div style={{ padding: 24 }}>
-              <h2 style={{ display: "flex", alignItems: "center", gap: 10, margin: 0, fontSize: 18, fontWeight: 700, color: C.text }}><span style={{ color: C.accent }}><BotIcon /></span> My Bots ({unlocked.length})</h2>
-              <div style={{ display: "grid", gap: 14, marginTop: 18 }}>
-                {unlocked.map((b) => {
+              <h2 style={{ display: "flex", alignItems: "center", gap: 10, margin: 0, fontSize: 18, fontWeight: 700, color: C.text }}><span style={{ color: C.accent }}><BotIcon /></span> My Bots ({allBots.length})</h2>
+              
+              <div style={{ marginTop: 18, marginBottom: 24, color: C.textMuted, fontSize: 14 }}>
+                Available Balance: <span style={{ color: C.gain, fontWeight: 700, fontFamily: MONO }}>${localBalance.toFixed(2)}</span>
+              </div>
+
+              <div style={{ display: "grid", gap: 14 }}>
+                {allBots.map((b) => {
                   const s = simState[b.id] || { active: false, trades: 0, wins: 0, pnl: 0, log: [], lastTrade: null }
                   const on = s.active
                   const winRate = s.trades ? (s.wins / s.trades * 100).toFixed(1) : '0.0'
@@ -507,7 +511,10 @@ export default function Bots() {
                         <button style={btn(on ? "outline" : "primary")} onClick={() => on ? stopSim(b) : startSim(b)}>
                           {on ? <SquareIcon /> : <PlayIcon />} {on ? 'Stop' : 'Start'}
                         </button>
-                        <button style={btn("danger")} onClick={() => setSimState(prev => ({ ...prev, [b.id]: { active: false } }))}>
+                        <button style={btn("danger")} onClick={() => {
+                          setSimState(prev => ({ ...prev, [b.id]: { active: false } }))
+                          setUploadedBots(prev => prev.filter(x => x.id !== b.id))
+                        }}>
                           <TrashIcon /> Delete
                         </button>
                       </div>
