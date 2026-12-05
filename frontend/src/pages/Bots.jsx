@@ -214,7 +214,6 @@ export default function Bots() {
       if (data) {
         const newBal = Number(data.balance || 0) + delta;
         await supabase.from('profiles').update({ balance: newBal }).eq('id', userId);
-        
         // Dispatch exact new balance so the header updates instantly and correctly
         window.dispatchEvent(new CustomEvent('balance-update', { detail: { balance: newBal } }));
       }
