@@ -271,13 +271,11 @@ export default function Dashboard() {
   const pairs = useTicker();
   const [lastUpdated] = useState(new Date());
 
-  // Real balance, pulled from Supabase (profiles.balance), same field the admin panel edits
   const [totalValue, setTotalValue] = useState(0);
   const [balanceLoading, setBalanceLoading] = useState(true);
   const [balanceError, setBalanceError] = useState("");
   const [displayName, setDisplayName] = useState("");
 
-  // TODO: portfolio % change still needs real P&L calculation once Binance API is wired in
   const portfolioChange = 0;
   const portfolioUp = true;
 
@@ -318,8 +316,6 @@ export default function Dashboard() {
 
     loadBalance();
 
-    // Keep the dashboard in sync if the admin panel updates this user's balance
-    // while they're on the page.
     const channel = supabase
       .channel("profile-balance-changes")
       .on(
@@ -340,7 +336,17 @@ export default function Dashboard() {
     };
   }, []);
 
-  // ---------- Market data derived from the live ticker ----------
+  // FIXED: Listen for bot updates instantly
+  useEffect(() => {
+    const handleBalanceUpdate = (e) => {
+      if (e.detail?.balance !== undefined) {
+        setTotalValue(e.detail.balance);
+      }
+    };
+    window.addEventListener("balance-update", handleBalanceUpdate);
+    return () => window.removeEventListener("balance-update", handleBalanceUpdate);
+  }, []);
+
   const watchlist = WATCHLIST_BASES.map((base) => {
     const p = pairs.find((pair) => pair.symbol === `${base}/USDT`);
     return {
@@ -373,7 +379,6 @@ export default function Dashboard() {
     <div className="vdash vdash--bleed">
       <style>{css}</style>
 
-      {/* ---------- 1. Hero + stats ---------- */}
       <section className="vdash__hero">
         <div className="vdash__inner">
           <div>
@@ -432,7 +437,6 @@ export default function Dashboard() {
       <div className="vdash__body">
         {balanceError && <p className="error-text">{balanceError}</p>}
 
-        {/* ---------- 2. Watchlist + holdings ---------- */}
         <div className="markets-layout">
           <div className="panel watchlist-panel">
             <div className="panel-header-row">
@@ -527,7 +531,6 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* ---------- 3. Top gainers and losers ---------- */}
         <div className="vdash__movers">
           {[
             { title: "Top Gainers (24h)", list: gainers, up: true, icon: "up" },
