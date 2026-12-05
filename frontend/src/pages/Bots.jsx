@@ -184,6 +184,17 @@ export default function Bots() {
     })
   }, [])
 
+  // Sync the Bots page UI instantly when the DB balance changes
+  useEffect(() => {
+    const handleBalanceUpdate = (e) => {
+      if (e.detail?.balance !== undefined) {
+        setLocalBalance(e.detail.balance);
+      }
+    };
+    window.addEventListener('balance-update', handleBalanceUpdate);
+    return () => window.removeEventListener('balance-update', handleBalanceUpdate);
+  }, [])
+
   const [busy, setBusy] = useState('')
   const [file, setFile] = useState(null)
   const [drag, setDrag] = useState(false)
@@ -206,16 +217,19 @@ export default function Bots() {
     setTimeout(() => setToastMsg(null), 4000)
   }
 
-  // Direct DB update function
+  // Atomic DB update function using the RPC we created in Supabase
   const updateDbBalance = async (delta) => {
     if (!userId) return;
     try {
-      const { data } = await supabase.from('profiles').select('balance').eq('id', userId).single();
-      if (data) {
-        const newBal = Number(data.balance || 0) + delta;
-        await supabase.from('profiles').update({ balance: newBal }).eq('id', userId);
-        // Dispatch exact new balance so the header updates instantly and correctly
-        window.dispatchEvent(new CustomEvent('balance-update', { detail: { balance: newBal } }));
+      const { data, error } = await supabase.rpc('increment_balance', {
+        user_id: userId,
+        delta,
+      });
+      if (error) throw error;
+      
+      if (typeof data === 'number') {
+        // Dispatch exact new balance so the header and Bots page update instantly
+        window.dispatchEvent(new CustomEvent('balance-update', { detail: { balance: data } }));
       }
     } catch (err) {
       console.error("Balance update failed:", err);
@@ -334,10 +348,8 @@ export default function Bots() {
     const exit = win ? t.price * (1 + move) : t.price * (1 - move)
     const pnl = win ? rnd(40, 70) : -rnd(15, 35)
 
-    setTimeout(() => {
-      setLocalBalance(prev => prev + pnl)
-      updateDbBalance(pnl)
-    }, 0)
+    // Update DB directly. The listener we added above will sync the UI.
+    updateDbBalance(pnl)
 
     const ts = logTime()
     const closing = [
@@ -366,7 +378,7 @@ export default function Bots() {
     if (alloc < 20) return say('err', 'Minimum trade amount is $20.')
     if (alloc > localBalance) return say('err', 'Trade amount is higher than your available balance.')
 
-    setLocalBalance(prev => prev - alloc)
+    // Deduct allocation. The listener will sync the UI.
     updateDbBalance(-alloc)
 
     const ts = logTime()
@@ -397,9 +409,8 @@ export default function Bots() {
       [bot.id]: { ...prev[bot.id], active: false, openTrade: null }
     }));
 
-    // Refund allocation
+    // Refund allocation. The listener will sync the UI.
     if (sToStop.allocation > 0) {
-      setLocalBalance(prev => prev + sToStop.allocation);
       updateDbBalance(sToStop.allocation);
     }
 
