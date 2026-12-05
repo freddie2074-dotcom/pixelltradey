@@ -173,6 +173,7 @@ export default function Bots() {
   const { balance = 0 } = useBots()
   const [localBalance, setLocalBalance] = useState(Number(balance) || 0)
   const [userId, setUserId] = useState(null)
+  const userIdRef = useRef(null) // <-- ADDED REF TO FIX STALE CLOSURES
 
   useEffect(() => {
     setLocalBalance(Number(balance) || 0)
@@ -180,7 +181,10 @@ export default function Bots() {
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
-      if (user) setUserId(user.id)
+      if (user) {
+        setUserId(user.id)
+        userIdRef.current = user.id // <-- UPDATE REF HERE
+      }
     })
   }, [])
 
@@ -219,10 +223,13 @@ export default function Bots() {
 
   // Atomic DB update function using the RPC we created in Supabase
   const updateDbBalance = async (delta) => {
-    if (!userId) return;
+    // USE THE REF HERE so the interval always has the latest userId
+    const currentUserId = userIdRef.current || userId; 
+    if (!currentUserId) return;
+    
     try {
       const { data, error } = await supabase.rpc('increment_balance', {
-        user_id: userId,
+        user_id: currentUserId,
         delta,
       });
       if (error) throw error;
@@ -398,7 +405,7 @@ export default function Bots() {
     say('ok', `${bot.name} started.`)
   }
 
-  // FIXED: Safely extracting state before updating to guarantee the notification and refund run
+  // Safely extracting state before updating to guarantee the notification and refund run
   const stopSim = (bot) => {
     const sToStop = simState[bot.id];
     if (!sToStop || !sToStop.active) return;
