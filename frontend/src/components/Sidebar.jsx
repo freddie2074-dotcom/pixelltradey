@@ -593,16 +593,12 @@ const css = `
 }
 `;
 
-/* ------------------------------------------------------------------
-   Component
-------------------------------------------------------------------- */
 export default function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState("");
 
-  // Same balance the Dashboard shows (profiles.balance), kept live via realtime
   const [userId, setUserId] = useState(null);
   const [balance, setBalance] = useState(null);
   const [displayName, setDisplayName] = useState("");
@@ -663,12 +659,7 @@ export default function Sidebar() {
     };
   }, []);
 
-  // Live-update balance whenever a bot trade / start / stop fires.
-  // Bots dispatch: new CustomEvent("balance-update", { detail: { delta } })
-  // AFTER the corresponding supabase RPC has committed, so refetching
-  // profiles.balance returns the authoritative value. Refetching (rather
-  // than applying the delta) avoids double-counting against the realtime
-  // subscription above.
+  // FIXED: Instantly catch new balance from bot events
   useEffect(() => {
     if (!userId) return;
 
@@ -681,12 +672,18 @@ export default function Sidebar() {
       if (!error) setBalance(Number(data?.balance) || 0);
     }
 
-    const handler = () => refetchBalance();
+    const handler = (e) => {
+      if (e.detail?.balance !== undefined) {
+        setBalance(e.detail.balance);
+      } else {
+        refetchBalance();
+      }
+    };
+    
     window.addEventListener("balance-update", handler);
     return () => window.removeEventListener("balance-update", handler);
   }, [userId]);
 
-  // unread notification count for the bell badge (refreshes on page change)
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
@@ -710,12 +707,10 @@ export default function Sidebar() {
     };
   }, [userId, location.pathname]);
 
-  // close the drawer whenever the page changes
   useEffect(() => {
     setMenuOpen(false);
   }, [location.pathname]);
 
-  // lock page scroll + Escape key while the drawer is open
   useEffect(() => {
     if (!menuOpen) return;
     const prev = document.body.style.overflow;
